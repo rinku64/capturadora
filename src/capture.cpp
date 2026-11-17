@@ -1,10 +1,7 @@
 #include "capture.h"
 
-#include <QAbstractVideoBuffer>
 #include <QDir>
 #include <QMutexLocker>
-#include <QVideoFrame>
-#include <QVideoFrameFormat>
 
 #include <cerrno>
 #include <cstring>
@@ -43,72 +40,52 @@ void sleepMs(int ms, const std::atomic<bool> &stop) {
 
 } // namespace
 
-// One streaming session's buffers, shared with every frame still on screen.
-// A frame hands its buffer back to the driver when Qt lets go of it, so the
-// picture goes from the card's memory to the GPU without being copied. The
-// buffers are only freed once no frame uses them anymore.
-struct Capture::Session {
-    int fd = -1;
-    std::vector<std::pair<void *, size_t>> maps;
-    std::atomic<bool> streaming{false};
+static std::atomic<quint64> g_sessions{0};
 
-    ~Session() {
-        for (const auto &[data, length] : maps)
-            if (data != MAP_FAILED)
-                munmap(data, length);
-        v4l2_requestbuffers none{};
-        none.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-        none.memory = V4L2_MEMORY_MMAP;
-        xioctl(fd, VIDIOC_REQBUFS, &none);
-        close(fd);
-    }
-    void requeue(unsigned index) {
-        if (!streaming)
-            return;
-        v4l2_buffer buffer{};
-        buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-        buffer.memory = V4L2_MEMORY_MMAP;
-        buffer.index = index;
-        xioctl(fd, VIDIOC_QBUF, &buffer);
-    }
-};
+Session::Session() : serial(++g_sessions) {}
 
-namespace {
+Session::~Session() {
+    for (int dmabuf : dmabufs)
+        if (dmabuf >= 0)
+            close(dmabuf);
+    for (const auto &[data, length] : maps)
+        if (data != MAP_FAILED)
+            munmap(data, length);
+    v4l2_requestbuffers none{};
+    none.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    none.memory = V4L2_MEMORY_MMAP;
+    xioctl(fd, VIDIOC_REQBUFS, &none);
+    close(fd);
+}
 
-class DriverBuffer : public QAbstractVideoBuffer {
-public:
-    DriverBuffer(std::shared_ptr<Capture::Session> session, unsigned index, QVideoFrameFormat format, int stride)
-        : m_session(std::move(session)), m_index(index), m_format(std::move(format)), m_stride(stride) {}
-    ~DriverBuffer() override { m_session->requeue(m_index); }
-
-    MapData map(QVideoFrame::MapMode) override {
-        MapData map;
-        map.planeCount = 1;
-        map.bytesPerLine[0] = m_stride;
-        map.data[0] = static_cast<uchar *>(m_session->maps[m_index].first);
-        map.dataSize[0] = int(m_session->maps[m_index].second);
-        return map;
-    }
-    QVideoFrameFormat format() const override { return m_format; }
-
-private:
-    std::shared_ptr<Capture::Session> m_session;
-    unsigned m_index;
-    QVideoFrameFormat m_format;
-    int m_stride;
-};
-
-} // namespace
+void Session::requeue(unsigned index) {
+    if (!streaming)
+        return;
+    v4l2_buffer buffer{};
+    buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    buffer.memory = V4L2_MEMORY_MMAP;
+    buffer.index = index;
+    xioctl(fd, VIDIOC_QBUF, &buffer);
+}
 
 Capture::Capture(QObject *parent) : QObject(parent) {}
 
 Capture::~Capture() { stop(); }
 
-void Capture::setVideoSink(QVideoSink *sink) {
-    if (m_sink == sink)
-        return;
-    m_sink = sink;
-    emit videoSinkChanged();
+std::shared_ptr<const Frame> Capture::latest() const {
+    QMutexLocker lock(&m_mutex);
+    return m_latest;
+}
+
+void Capture::setLatest(std::shared_ptr<const Frame> frame) {
+    // The frame replaced here, if nothing else holds it, goes back to the
+    // driver right away; done outside the lock.
+    std::shared_ptr<const Frame> old;
+    {
+        QMutexLocker lock(&m_mutex);
+        old = std::move(m_latest);
+        m_latest = std::move(frame);
+    }
 }
 
 QString Capture::state() const { QMutexLocker lock(&m_mutex); return m_state; }
@@ -234,6 +211,7 @@ bool Capture::stream(int fd) {
     auto session = std::make_shared<Session>();
     session->fd = dup(fd);
     session->maps.assign(request.count, {MAP_FAILED, 0});
+    session->dmabufs.assign(request.count, -1);
     bool ok = session->fd >= 0;
     for (unsigned i = 0; i < request.count && ok; ++i) {
         v4l2_buffer buffer{};
@@ -244,6 +222,13 @@ bool Capture::stream(int fd) {
         if (ok) {
             void *data = mmap(nullptr, buffer.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, buffer.m.offset);
             session->maps[i] = {data, buffer.length};
+            // The same buffer as a DMABUF, so the GPU reads it where it is.
+            v4l2_exportbuffer exported{};
+            exported.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+            exported.index = i;
+            exported.flags = O_RDONLY | O_CLOEXEC;
+            if (xioctl(fd, VIDIOC_EXPBUF, &exported) == 0)
+                session->dmabufs[i] = exported.fd;
             ok = data != MAP_FAILED && xioctl(fd, VIDIOC_QBUF, &buffer) == 0;
         }
     }
@@ -312,7 +297,14 @@ bool Capture::stream(int fd) {
                     setState("live");
                 }
                 const qint64 stamp = qint64(newest.timestamp.tv_sec) * 1000000000 + qint64(newest.timestamp.tv_usec) * 1000;
-                deliver(session, newest.index, width, height, stride, stamp);   // goes back to the driver when shown
+                auto frame = std::make_shared<Frame>();
+                frame->session = session;
+                frame->index = newest.index;
+                frame->width = width;
+                frame->height = height;
+                frame->stride = stride;
+                frame->stampNs = stamp;
+                deliver(std::move(frame));   // goes back to the driver once it has been replaced on screen
             } else {
                 xioctl(fd, VIDIOC_QBUF, &newest);
             }
@@ -326,8 +318,8 @@ bool Capture::stream(int fd) {
     xioctl(fd, VIDIOC_STREAMOFF, &type);
     // Let go of the last frame on screen so the buffers can be freed, and give
     // the screen a moment to release it before the device is set up again.
-    if (QVideoSink *sink = m_sink.data())
-        sink->setVideoFrame(QVideoFrame());
+    setLatest(nullptr);
+    emit frameReady();
     std::weak_ptr<Session> left = session;
     session.reset();
     for (int i = 0; i < 25 && !left.expired(); ++i)
@@ -336,18 +328,11 @@ bool Capture::stream(int fd) {
     return again;
 }
 
-void Capture::deliver(const std::shared_ptr<Session> &session, unsigned index, int width, int height, int stride, qint64 stampNs) {
-    QVideoFrameFormat format(QSize(width, height), QVideoFrameFormat::Format_YUYV);
-    // HDMI from a console is BT.709 with limited (TV) range; telling the GPU
-    // so keeps blacks black and colours as the console intended.
-    format.setColorSpace(QVideoFrameFormat::ColorSpace_BT709);
-    format.setColorTransfer(QVideoFrameFormat::ColorTransfer_BT709);
-    format.setColorRange(QVideoFrameFormat::ColorRange_Video);
-    QVideoFrame frame(std::make_unique<DriverBuffer>(session, index, format, stride));
-
+void Capture::deliver(std::shared_ptr<const Frame> frame) {
+    const qint64 stampNs = frame->stampNs;
     m_lastStampNs = stampNs;
-    if (QVideoSink *sink = m_sink.data())
-        sink->setVideoFrame(frame);
+    setLatest(std::move(frame));
+    emit frameReady();
 
     // The card stamps each frame when it arrives; how old it is when we hand
     // it on is the capture delay.

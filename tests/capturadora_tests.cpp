@@ -5,6 +5,7 @@
 
 #include "audio.h"
 #include "capture.h"
+#include "captureview.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -18,6 +19,15 @@ private slots:
         QVERIFY(Capture::isCaptureCard("Something else", "hd60s"));
         QVERIFY(!Capture::isCaptureCard("Integrated_Webcam_HD", "uvcvideo"));
         QVERIFY(!Capture::isCaptureCard("iPhone", "v4l2 loopback"));
+    }
+
+    void fitsThePictureWithoutStretching()
+    {
+        // 16:9 on a 16:10 screen: full width, bands above and below.
+        QCOMPARE(CaptureView::fit(QSizeF(1920, 1080), QRectF(0, 0, 1920, 1200)), QRectF(0, 60, 1920, 1080));
+        // 4:3 (a retro console) on 16:9: full height, bands at the sides.
+        QCOMPARE(CaptureView::fit(QSizeF(640, 480), QRectF(0, 0, 1920, 1080)), QRectF(240, 0, 1440, 1080));
+        QVERIFY(CaptureView::fit(QSizeF(), QRectF(0, 0, 10, 10)).isEmpty());
     }
 
     void picksOnlyTheCardsSoundAsSource()

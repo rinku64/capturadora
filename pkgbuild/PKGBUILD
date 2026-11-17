@@ -1,10 +1,10 @@
 pkgname=capturadora
-pkgver=0.2.1
+pkgver=0.3.0
 pkgrel=1
 pkgdesc='Elgato HD60 S capture card in real time, with sound'
 arch=('x86_64' 'aarch64')
 license=('MIT')
-depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'qt6-multimedia' 'pipewire')
+depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'pipewire')
 makedepends=('gcc' 'make')
 # Sin paquete de depuración: su opción de rutas se rompe con el espacio de «Mis proyectos».
 options=('!debug')

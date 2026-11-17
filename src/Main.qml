@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
-import QtMultimedia
+import Capturadora
 
 ApplicationWindow {
     id: win
@@ -44,12 +44,11 @@ ApplicationWindow {
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
 
-        VideoOutput {
+        CaptureView {
             id: video
             anchors.fill: parent
-            fillMode: VideoOutput.PreserveAspectFit
+            source: capture
             visible: capture.state === "live"
-            Component.onCompleted: capture.videoSink = video.videoSink
         }
 
         // Nothing to show: say why, quietly, in the middle.
@@ -166,6 +165,11 @@ ApplicationWindow {
                     font.pixelSize: 13; font.features: { "tnum": 1 }; color: "#a8a8a8"
                     visible: capture.state === "live"
                     text: qsTr("Delay to screen: %1 ms").arg(win.shownDelay.toLocaleString(Qt.locale(), 'f', 1))
+                }
+                Label {
+                    font.pixelSize: 13; color: "#a8a8a8"
+                    visible: video.path !== ""
+                    text: video.path === "direct" ? qsTr("Drawing: GPU reads the card directly") : qsTr("Drawing: uploading each frame")
                 }
                 Label {
                     font.pixelSize: 13; color: "#a8a8a8"

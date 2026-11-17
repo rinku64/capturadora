@@ -18,5 +18,7 @@
   "Close": "Cerrar",
   "Mute": "Silenciar",
   "Show frame rate and delay": "Ver fotogramas y retraso",
-  "Show this list": "Ver esta lista"
+  "Show this list": "Ver esta lista",
+  "Drawing: GPU reads the card directly": "Dibujado: la gráfica lee la capturadora directo",
+  "Drawing: uploading each frame": "Dibujado: subiendo cada fotograma"
 }
