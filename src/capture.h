@@ -49,8 +49,8 @@ public:
     void start();
     void stop();
 
-    // Frame memory is reused instead of allocated 60 times a second.
-    struct Pool;
+    // The driver's buffers for one streaming session (public for the frame wrapper).
+    struct Session;
 
 signals:
     void videoSinkChanged();
@@ -61,7 +61,7 @@ private:
     void run();
     void setState(const QString &state, const QString &detail = {});
     bool stream(int fd);
-    void deliver(const uint8_t *data, int width, int height, int stride, qint64 stampNs);
+    void deliver(const std::shared_ptr<Session> &session, unsigned index, int width, int height, int stride, qint64 stampNs);
 
     QPointer<QVideoSink> m_sink;
     std::thread m_thread;
@@ -72,7 +72,6 @@ private:
     std::atomic<qint64> m_lastStampNs{0};
     double m_fps = 0, m_latency = 0;
 
-    std::shared_ptr<Pool> m_pool;
     int m_frames = 0;
     double m_latencySum = 0;
     QElapsedTimer m_statsClock;

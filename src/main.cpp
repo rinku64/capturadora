@@ -1,5 +1,6 @@
 // capturadora — shows the Elgato HD60 S, picture and sound, as close to real time as it gets.
 
+#include <QFile>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QQmlApplicationEngine>
@@ -14,17 +15,25 @@
 #include "translator.h"
 
 int main(int argc, char *argv[]) {
+    // Draw only with the GPU driving the screen (Intel, through Mesa). Without
+    // this the NVIDIA EGL driver loads too (about 150 MB) and wakes that GPU,
+    // though nothing is drawn on it.
+    const char *mesa = "/usr/share/glvnd/egl_vendor.d/50_mesa.json";
+    if (qEnvironmentVariableIsEmpty("__EGL_VENDOR_LIBRARY_FILENAMES") && QFile::exists(mesa))
+        qputenv("__EGL_VENDOR_LIBRARY_FILENAMES", mesa);
+
     // Don't wait for the compositor's go-ahead before each frame. With vsync
     // waits a frame can sit a refresh or two before it shows, and a window on
     // another workspace gets no go-ahead at all, which is what froze mpv.
     QSurfaceFormat format = QSurfaceFormat::defaultFormat();
-    format.setSwapInterval(0);
+    // CAPTURADORA_VSYNC=1 turns the waits back on, only to compare the two.
+    format.setSwapInterval(qEnvironmentVariableIntValue("CAPTURADORA_VSYNC") == 1 ? 1 : 0);
     QSurfaceFormat::setDefaultFormat(format);
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("capturadora");
     app.setApplicationDisplayName("Capturadora");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion("0.2.0");
 
     // Matches the window to capturadora.desktop, so Hyprland (Wayland app_id),
     // the launcher, and the dock pick up the installed icon.

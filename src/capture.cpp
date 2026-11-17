@@ -12,15 +12,16 @@
 #include <fcntl.h>
 #include <linux/videodev2.h>
 #include <poll.h>
+#include <pthread.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
 namespace {
 
-// Four buffers: the driver fills one while we copy another, with slack for
-// USB jitter. More would only let old frames wait in line.
-constexpr int kBuffers = 4;
+// Six buffers: the driver fills one, the screen holds one or two, and the
+// rest absorb USB jitter. Old frames never wait in line: only the newest is shown.
+constexpr int kBuffers = 6;
 
 int xioctl(int fd, unsigned long request, void *arg) {
     int result;
@@ -42,58 +43,64 @@ void sleepMs(int ms, const std::atomic<bool> &stop) {
 
 } // namespace
 
-// Recycled frame memory. A frame's buffer goes back to the pool when Qt is
-// done showing it, so steady capture allocates nothing.
-struct Capture::Pool {
-    QMutex mutex;
-    std::vector<std::unique_ptr<std::vector<uint8_t>>> free;
+// One streaming session's buffers, shared with every frame still on screen.
+// A frame hands its buffer back to the driver when Qt lets go of it, so the
+// picture goes from the card's memory to the GPU without being copied. The
+// buffers are only freed once no frame uses them anymore.
+struct Capture::Session {
+    int fd = -1;
+    std::vector<std::pair<void *, size_t>> maps;
+    std::atomic<bool> streaming{false};
 
-    std::unique_ptr<std::vector<uint8_t>> take(size_t size) {
-        QMutexLocker lock(&mutex);
-        while (!free.empty()) {
-            auto block = std::move(free.back());
-            free.pop_back();
-            if (block->size() == size)
-                return block;
-        }
-        return std::make_unique<std::vector<uint8_t>>(size);
+    ~Session() {
+        for (const auto &[data, length] : maps)
+            if (data != MAP_FAILED)
+                munmap(data, length);
+        v4l2_requestbuffers none{};
+        none.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        none.memory = V4L2_MEMORY_MMAP;
+        xioctl(fd, VIDIOC_REQBUFS, &none);
+        close(fd);
     }
-    void give(std::unique_ptr<std::vector<uint8_t>> block) {
-        QMutexLocker lock(&mutex);
-        if (free.size() < kBuffers)
-            free.push_back(std::move(block));
+    void requeue(unsigned index) {
+        if (!streaming)
+            return;
+        v4l2_buffer buffer{};
+        buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        buffer.memory = V4L2_MEMORY_MMAP;
+        buffer.index = index;
+        xioctl(fd, VIDIOC_QBUF, &buffer);
     }
 };
 
 namespace {
 
-class PooledBuffer : public QAbstractVideoBuffer {
+class DriverBuffer : public QAbstractVideoBuffer {
 public:
-    PooledBuffer(std::shared_ptr<Capture::Pool> pool, std::unique_ptr<std::vector<uint8_t>> data,
-                 QVideoFrameFormat format, int stride)
-        : m_pool(std::move(pool)), m_data(std::move(data)), m_format(std::move(format)), m_stride(stride) {}
-    ~PooledBuffer() override { m_pool->give(std::move(m_data)); }
+    DriverBuffer(std::shared_ptr<Capture::Session> session, unsigned index, QVideoFrameFormat format, int stride)
+        : m_session(std::move(session)), m_index(index), m_format(std::move(format)), m_stride(stride) {}
+    ~DriverBuffer() override { m_session->requeue(m_index); }
 
     MapData map(QVideoFrame::MapMode) override {
         MapData map;
         map.planeCount = 1;
         map.bytesPerLine[0] = m_stride;
-        map.data[0] = m_data->data();
-        map.dataSize[0] = int(m_data->size());
+        map.data[0] = static_cast<uchar *>(m_session->maps[m_index].first);
+        map.dataSize[0] = int(m_session->maps[m_index].second);
         return map;
     }
     QVideoFrameFormat format() const override { return m_format; }
 
 private:
-    std::shared_ptr<Capture::Pool> m_pool;
-    std::unique_ptr<std::vector<uint8_t>> m_data;
+    std::shared_ptr<Capture::Session> m_session;
+    unsigned m_index;
     QVideoFrameFormat m_format;
     int m_stride;
 };
 
 } // namespace
 
-Capture::Capture(QObject *parent) : QObject(parent), m_pool(std::make_shared<Pool>()) {}
+Capture::Capture(QObject *parent) : QObject(parent) {}
 
 Capture::~Capture() { stop(); }
 
@@ -142,6 +149,7 @@ void Capture::setState(const QString &state, const QString &detail) {
 }
 
 void Capture::run() {
+    pthread_setname_np(pthread_self(), "captura");
     while (!m_stop) {
         // Find the card by name each time, so the /dev/video number it gets
         // after a replug or on another machine doesn't matter.
@@ -223,9 +231,10 @@ bool Capture::stream(int fd) {
         return errno != ENODEV;
     }
 
-    struct Mapped { void *data = MAP_FAILED; size_t length = 0; };
-    std::vector<Mapped> mapped(request.count);
-    bool ok = true;
+    auto session = std::make_shared<Session>();
+    session->fd = dup(fd);
+    session->maps.assign(request.count, {MAP_FAILED, 0});
+    bool ok = session->fd >= 0;
     for (unsigned i = 0; i < request.count && ok; ++i) {
         v4l2_buffer buffer{};
         buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
@@ -233,13 +242,14 @@ bool Capture::stream(int fd) {
         buffer.index = i;
         ok = xioctl(fd, VIDIOC_QUERYBUF, &buffer) == 0;
         if (ok) {
-            mapped[i].length = buffer.length;
-            mapped[i].data = mmap(nullptr, buffer.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, buffer.m.offset);
-            ok = mapped[i].data != MAP_FAILED && xioctl(fd, VIDIOC_QBUF, &buffer) == 0;
+            void *data = mmap(nullptr, buffer.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, buffer.m.offset);
+            session->maps[i] = {data, buffer.length};
+            ok = data != MAP_FAILED && xioctl(fd, VIDIOC_QBUF, &buffer) == 0;
         }
     }
     int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     ok = ok && xioctl(fd, VIDIOC_STREAMON, &type) == 0;
+    session->streaming = ok;
 
     bool again = true;
     if (ok) {
@@ -302,36 +312,38 @@ bool Capture::stream(int fd) {
                     setState("live");
                 }
                 const qint64 stamp = qint64(newest.timestamp.tv_sec) * 1000000000 + qint64(newest.timestamp.tv_usec) * 1000;
-                deliver(static_cast<const uint8_t *>(mapped[newest.index].data), width, height, stride, stamp);
+                deliver(session, newest.index, width, height, stride, stamp);   // goes back to the driver when shown
+            } else {
+                xioctl(fd, VIDIOC_QBUF, &newest);
             }
-            xioctl(fd, VIDIOC_QBUF, &newest);
         }
     } else {
         setState("error", QString::fromLocal8Bit(strerror(errno)));
         sleepMs(1000, m_stop);
     }
 
+    session->streaming = false;
     xioctl(fd, VIDIOC_STREAMOFF, &type);
-    for (const auto &m : mapped)
-        if (m.data != MAP_FAILED)
-            munmap(m.data, m.length);
-    request.count = 0;
-    xioctl(fd, VIDIOC_REQBUFS, &request);
+    // Let go of the last frame on screen so the buffers can be freed, and give
+    // the screen a moment to release it before the device is set up again.
+    if (QVideoSink *sink = m_sink.data())
+        sink->setVideoFrame(QVideoFrame());
+    std::weak_ptr<Session> left = session;
+    session.reset();
+    for (int i = 0; i < 25 && !left.expired(); ++i)
+        usleep(20000);
     m_lastStampNs = 0;
     return again;
 }
 
-void Capture::deliver(const uint8_t *data, int width, int height, int stride, qint64 stampNs) {
+void Capture::deliver(const std::shared_ptr<Session> &session, unsigned index, int width, int height, int stride, qint64 stampNs) {
     QVideoFrameFormat format(QSize(width, height), QVideoFrameFormat::Format_YUYV);
     // HDMI from a console is BT.709 with limited (TV) range; telling the GPU
     // so keeps blacks black and colours as the console intended.
     format.setColorSpace(QVideoFrameFormat::ColorSpace_BT709);
     format.setColorTransfer(QVideoFrameFormat::ColorTransfer_BT709);
     format.setColorRange(QVideoFrameFormat::ColorRange_Video);
-
-    auto block = m_pool->take(size_t(stride) * height);
-    std::memcpy(block->data(), data, block->size());
-    QVideoFrame frame(std::make_unique<PooledBuffer>(m_pool, std::move(block), format, stride));
+    QVideoFrame frame(std::make_unique<DriverBuffer>(session, index, format, stride));
 
     m_lastStampNs = stampNs;
     if (QVideoSink *sink = m_sink.data())
