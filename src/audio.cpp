@@ -45,6 +45,15 @@ Audio::Audio(QObject *parent) : QObject(parent), m_settings("omarchy", "capturad
     m_volume = clampVolume(m_settings.value("volume", 0.37).toDouble());
     m_muted = m_settings.value("muted", false).toBool();
 
+    // Waits a moment so a picture that only hiccups doesn't restart the sound.
+    m_stopReading.setSingleShot(true);
+    m_stopReading.setInterval(1000);
+    connect(&m_stopReading, &QTimer::timeout, this, [this] {
+        pw_thread_loop_lock(m_loop);
+        updateLoopback();
+        pw_thread_loop_unlock(m_loop);
+    });
+
     pw_init(nullptr, nullptr);
     m_loop = pw_thread_loop_new("capturadora-audio", nullptr);
     m_context = pw_context_new(pw_thread_loop_get_loop(m_loop),
@@ -98,11 +107,24 @@ QString Audio::loopbackArguments(const QString &source) {
 }
 
 void Audio::sourceAppeared(uint32_t id, const QString &name) {
-    if (m_module)
+    if (!m_sourceName.isEmpty())
         return;
     m_sourceId = id;
-    m_module = pw_context_load_module(m_context, "libpipewire-module-loopback",
-                                      loopbackArguments(name).toUtf8().constData(), nullptr);
+    m_sourceName = name;
+    updateLoopback();
+}
+
+// Runs with the PipeWire loop locked. Reads the card only while it is there
+// and pictures (so sound) are arriving.
+void Audio::updateLoopback() {
+    const bool wanted = !m_sourceName.isEmpty() && !m_noSignal;
+    if (wanted && !m_module)
+        m_module = pw_context_load_module(m_context, "libpipewire-module-loopback",
+                                          loopbackArguments(m_sourceName).toUtf8().constData(), nullptr);
+    else if (!wanted && m_module) {
+        pw_impl_module_destroy(m_module);
+        m_module = nullptr;
+    }
     setActive(m_module != nullptr);
 }
 
@@ -119,10 +141,9 @@ void Audio::nodeRemoved(uint32_t id) {
         pw_proxy_destroy(m_output);
         m_output = nullptr;
     }
-    if (m_module && id == m_sourceId) {
-        pw_impl_module_destroy(m_module);
-        m_module = nullptr;
-        setActive(false);
+    if (!m_sourceName.isEmpty() && id == m_sourceId) {
+        m_sourceName.clear();
+        updateLoopback();
     }
 }
 
@@ -160,13 +181,15 @@ void Audio::setMuted(bool muted) {
 
 void Audio::setSignal(bool present) {
     pw_thread_loop_lock(m_loop);
-    if (m_noSignal == !present) {
-        pw_thread_loop_unlock(m_loop);
-        return;
-    }
     m_noSignal = !present;
-    applyVolume();
+    applyVolume();                 // silent at once when the picture stops
+    if (present)
+        updateLoopback();          // and reading again with the first picture
     pw_thread_loop_unlock(m_loop);
+    if (present)
+        m_stopReading.stop();
+    else
+        m_stopReading.start();
 }
 
 // Runs with the PipeWire loop locked.
