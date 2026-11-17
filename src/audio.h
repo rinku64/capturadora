@@ -3,7 +3,6 @@
 #include <QObject>
 #include <QSettings>
 #include <QString>
-#include <QTimer>
 
 #include <atomic>
 
@@ -41,11 +40,9 @@ public:
     Q_INVOKABLE void nudge(double step) { setVolume(m_volume + step); }
     Q_INVOKABLE void toggleMute() { setMuted(!m_muted); }
 
-    // Follows whether pictures arrive. The driver sends the sound inside the
-    // picture data, so with no picture there is no sound either, and reading
-    // the card then stalls PipeWire: the speakers stutter like a scratched
-    // record, for every app. So: silence at once, stop reading the card a
-    // moment later, and start again with the first picture.
+    // Silences the card's sound while no picture arrives (without touching the
+    // user's own mute): the driver sends sound with the picture, and when both
+    // stop PipeWire loops its last scrap.
     void setSignal(bool present);
 
     static double clampVolume(double volume);
@@ -63,15 +60,12 @@ signals:
 
 private:
     void applyVolume();
-    void updateLoopback();
     void setActive(bool active);
 
     QSettings m_settings;
     double m_volume = 0.37;
     bool m_muted = false;
     bool m_noSignal = true;
-    QString m_sourceName;              // the card's sound, while PipeWire lists it
-    QTimer m_stopReading;
     std::atomic<bool> m_active{false};
 
     pw_thread_loop *m_loop = nullptr;
