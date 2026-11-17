@@ -28,7 +28,7 @@ Las teclas sin `Super` solo funcionan con la ventana activa, así que no chocan 
 
 Medido en este equipo con la Switch a 1080p60 y la ventana abierta (versión 0.3): 60 fotogramas por segundo fijos, menos de 1 ms desde que la capturadora entrega el fotograma hasta que la app lo manda a la pantalla, ~12 % de un núcleo (mpv gastaba ~16 %), 165 MB de memoria y la NVIDIA sin tocar. La gráfica Intel lee cada fotograma directo de la memoria de la capturadora y convierte el color ella misma; comparado píxel a píxel con ffmpeg, el color es el mismo (diferencia media 0,24 de 255).
 
-Para medirlo tú: `CAPTURADORA_STATS=1 capturadora` escribe cada segundo los fotogramas que llegan a la pantalla y su retraso. `CAPTURADORA_VSYNC=1` hace que espere a Hyprland antes de pintar; se probó y rinde igual, así que no se usa.
+Para verlo tú: tecla `I` dentro de la app (fotogramas por segundo, retraso hasta la pantalla y si la gráfica lee directo).
 
 ## Carpetas
 

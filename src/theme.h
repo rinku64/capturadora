@@ -8,7 +8,6 @@
 class Theme : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString accent READ accent NOTIFY changed)
-    Q_PROPERTY(QString accentForeground READ accentForeground NOTIFY changed)
     Q_PROPERTY(int radius READ radius NOTIFY changed)
     // The theme's card colours, so the app's panels match Omarchy's own popups.
     Q_PROPERTY(QString background READ background NOTIFY changed)
@@ -20,7 +19,6 @@ public:
     ~Theme() override;
 
     QString accent() const { return m_accent; }
-    QString accentForeground() const;
     int radius() const { return m_radius; }
     QString background() const { return m_background; }
     QString foreground() const { return m_foreground; }
