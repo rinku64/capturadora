@@ -8,7 +8,12 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSurfaceFormat>
+#include <QMutex>
+#include <QTimer>
 #include <QUrl>
+
+#include <algorithm>
+#include <cstdio>
 
 #include "audio.h"
 #include "capture.h"
@@ -39,7 +44,7 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("capturadora");
     app.setApplicationDisplayName("Capturadora");
-    app.setApplicationVersion("0.3.0");
+    app.setApplicationVersion("0.3.1");
 
     // Matches the window to capturadora.desktop, so Hyprland (Wayland app_id),
     // the launcher, and the dock pick up the installed icon.
@@ -66,6 +71,32 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+
+    // CAPTURADORA_STATS=1 prints, once a second, how many frames reached the
+    // screen and how old they were when they did, to compare settings by numbers.
+    struct Stats { QMutex mutex; int frames = 0; double sum = 0, worst = 0; } stats;
+    QTimer statsTimer;
+    if (qEnvironmentVariableIntValue("CAPTURADORA_STATS") == 1) {
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QObject::connect(window, &QQuickWindow::frameSwapped, window, [&] {
+            if (capture.state() != "live")
+                return;
+            const double age = capture.frameAge();
+            QMutexLocker lock(&stats.mutex);
+            ++stats.frames;
+            stats.sum += age;
+            stats.worst = std::max(stats.worst, age);
+        }, Qt::DirectConnection);
+        QObject::connect(&statsTimer, &QTimer::timeout, [&] {
+            QMutexLocker lock(&stats.mutex);
+            if (stats.frames)
+                fprintf(stderr, "screen %d fps  capture-to-screen %.1f ms (worst %.1f)\n", stats.frames,
+                        stats.sum / stats.frames, stats.worst);
+            stats.frames = 0;
+            stats.sum = stats.worst = 0;
+        });
+        statsTimer.start(1000);
+    }
 
     capture.start();
     const int result = app.exec();

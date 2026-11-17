@@ -1,5 +1,5 @@
 pkgname=capturadora
-pkgver=0.3.0
+pkgver=0.3.1
 pkgrel=1
 pkgdesc='Elgato HD60 S capture card in real time, with sound'
 arch=('x86_64' 'aarch64')
