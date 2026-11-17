@@ -38,12 +38,17 @@ ApplicationWindow {
         Item { id: inner; x: 16; y: 16; width: childrenRect.width; height: childrenRect.height }
     }
 
-    // One line of the numbers panel: a Nerd Font glyph and its text.
+    // One line of the numbers panel: a Nerd Font glyph and its text. A line
+    // whose number changes gets a `sample` with the widest value it can show,
+    // so the card keeps its size while the digits change.
     component InfoLine: Row {
+        id: line
         property string glyph
         property string text
+        property string sample
         property bool strong: false
         spacing: 12
+        TextMetrics { id: widest; font: value.font; text: line.sample }
         Label {
             width: 18
             horizontalAlignment: Text.AlignHCenter
@@ -52,7 +57,9 @@ ApplicationWindow {
             color: theme.accent
         }
         Label {
+            id: value
             anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(implicitWidth, Math.ceil(widest.advanceWidth))
             text: parent.text
             font.pixelSize: parent.strong ? 14 : 13
             font.bold: parent.strong
@@ -74,10 +81,24 @@ ApplicationWindow {
 
     // Measured each time a frame reaches the screen, only while the numbers
     // are showing: how long ago the card captured what is now on screen.
+    // Shown as the average of each half second, so it can be read.
+    property real delaySum: 0
+    property int delayCount: 0
     Connections {
         target: win
         enabled: win.infoVisible && capture.state === "live"
-        function onFrameSwapped() { win.shownDelay = capture.frameAge() }
+        function onFrameSwapped() { win.delaySum += capture.frameAge(); win.delayCount++ }
+    }
+    Timer {
+        interval: 500
+        repeat: true
+        running: win.infoVisible
+        onTriggered: {
+            if (win.delayCount > 0)
+                win.shownDelay = win.delaySum / win.delayCount
+            win.delaySum = 0
+            win.delayCount = 0
+        }
     }
 
     Item {
@@ -148,11 +169,13 @@ ApplicationWindow {
                     visible: capture.state === "live"
                     glyph: "󰓅"
                     text: qsTr("%1 fps").arg(capture.fps.toLocaleString(Qt.locale(), 'f', 1))
+                    sample: qsTr("%1 fps").arg((888.8).toLocaleString(Qt.locale(), 'f', 1))
                 }
                 InfoLine {
                     visible: capture.state === "live"
                     glyph: "󰔛"
                     text: qsTr("%1 ms to the screen").arg(win.shownDelay.toLocaleString(Qt.locale(), 'f', 1))
+                    sample: qsTr("%1 ms to the screen").arg((88.8).toLocaleString(Qt.locale(), 'f', 1))
                 }
                 InfoLine {
                     visible: video.path !== ""
@@ -164,6 +187,7 @@ ApplicationWindow {
                     text: !audio.active ? qsTr("Waiting for the card's sound")
                         : audio.muted ? qsTr("Sound muted")
                         : qsTr("Sound at %1%").arg(Math.round(audio.volume * 100).toLocaleString(Qt.locale(), 'f', 0))
+                    sample: qsTr("Sound at %1%").arg((100).toLocaleString(Qt.locale(), 'f', 0))
                 }
             }
         }
