@@ -1,0 +1,22 @@
+{
+  "Capture card not connected": "Capturadora no conectada",
+  "No signal": "Sin señal",
+  "Capture card in use": "Capturadora en uso",
+  "The capture card failed": "La capturadora falló",
+  "Plug in the Elgato HD60 S. It will show up here on its own.": "Conecta la Elgato HD60 S. Aparecerá aquí sola.",
+  "Turn on the console or check the HDMI cable.": "Enciende la consola o revisa el cable HDMI.",
+  "Another program is using it. Close it and the picture will come back.": "Otro programa la está usando. Ciérralo y la imagen volverá sola.",
+  "The capture card sent an unexpected picture format.": "La capturadora envió un formato de imagen inesperado.",
+  "Muted": "Silencio",
+  "Volume": "Volumen",
+  "No picture": "Sin imagen",
+  "%1 fps": "%1 fps",
+  "Delay to screen: %1 ms": "Retraso hasta la pantalla: %1 ms",
+  "Sound: on": "Sonido: activo",
+  "Sound: waiting for the card": "Sonido: esperando a la capturadora",
+  "Full screen on or off": "Pantalla completa sí o no",
+  "Close": "Cerrar",
+  "Mute": "Silenciar",
+  "Show frame rate and delay": "Ver fotogramas y retraso",
+  "Show this list": "Ver esta lista"
+}

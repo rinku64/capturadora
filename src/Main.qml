@@ -1,0 +1,230 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtMultimedia
+
+ApplicationWindow {
+    id: win
+    width: 1280
+    height: 720
+    minimumWidth: 480
+    minimumHeight: 270
+    visible: true
+    // Starts filling the screen like a game would; Super+F (Omarchy's own
+    // full-screen key) takes it out and back.
+    visibility: Window.FullScreen
+    title: "Capturadora"
+    color: "black"
+
+    Material.theme: Material.Dark
+    Material.accent: theme.accent
+    Material.roundedScale: theme.radius
+
+    property bool helpVisible: false
+    property bool infoVisible: false
+    property real shownDelay: 0
+
+    // Keys only work while the window has focus, so none of them collide with
+    // Omarchy's: closing and full screen stay on Super+W and Super+F.
+    Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
+    Shortcut { sequence: "Shift+?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
+    Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: win.helpVisible; onActivated: win.helpVisible = false }
+    Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
+    Shortcut { sequence: "M"; context: Qt.ApplicationShortcut; onActivated: { audio.toggleMute(); osd.flash() } }
+    Shortcut { sequence: "Up"; context: Qt.ApplicationShortcut; autoRepeat: true; onActivated: { audio.nudge(0.05); osd.flash() } }
+    Shortcut { sequence: "Down"; context: Qt.ApplicationShortcut; autoRepeat: true; onActivated: { audio.nudge(-0.05); osd.flash() } }
+    Shortcut { sequence: "I"; context: Qt.ApplicationShortcut; onActivated: win.infoVisible = !win.infoVisible }
+
+    // Measured each time a frame reaches the screen: how long ago the card
+    // captured what is now showing.
+    onFrameSwapped: if (win.infoVisible && capture.state === "live") win.shownDelay = capture.frameAge()
+
+    Item {
+        anchors.fill: parent
+        LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
+        LayoutMirroring.childrenInherit: true
+
+        VideoOutput {
+            id: video
+            anchors.fill: parent
+            fillMode: VideoOutput.PreserveAspectFit
+            visible: capture.state === "live"
+            Component.onCompleted: capture.videoSink = video.videoSink
+        }
+
+        // Nothing to show: say why, quietly, in the middle.
+        Column {
+            anchors.centerIn: parent
+            spacing: 14
+            visible: capture.state !== "live"
+
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 10; height: 10; radius: 5
+                color: capture.state === "error" || capture.state === "busy" ? "#e5534b" : theme.accent
+                SequentialAnimation on opacity {
+                    running: capture.state === "searching" || capture.state === "nosignal"
+                    loops: Animation.Infinite
+                    NumberAnimation { to: 0.25; duration: 900; easing.type: Easing.InOutSine }
+                    NumberAnimation { to: 1; duration: 900; easing.type: Easing.InOutSine }
+                }
+            }
+            Label {
+                anchors.horizontalCenter: parent.horizontalCenter
+                font.pixelSize: 22
+                font.weight: Font.DemiBold
+                color: "#e8e8e8"
+                text: capture.state === "searching" ? qsTr("Capture card not connected")
+                    : capture.state === "nosignal" ? qsTr("No signal")
+                    : capture.state === "busy" ? qsTr("Capture card in use")
+                    : capture.state === "error" ? qsTr("The capture card failed")
+                    : ""
+            }
+            Label {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: Math.min(implicitWidth, win.width - 64)
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                font.pixelSize: 14
+                color: "#8a8a8a"
+                text: capture.state === "searching" ? qsTr("Plug in the Elgato HD60 S. It will show up here on its own.")
+                    : capture.state === "nosignal" ? qsTr("Turn on the console or check the HDMI cable.")
+                    : capture.state === "busy" ? qsTr("Another program is using it. Close it and the picture will come back.")
+                    : capture.detail
+            }
+        }
+
+        // Volume, the way Omarchy's own OSD shows it: briefly, then gone.
+        Rectangle {
+            id: osd
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 48
+            width: 260; height: 52
+            radius: Math.min(26, theme.radius * 2)
+            color: "#e6141416"
+            border.color: "#2a2a2e"
+            opacity: 0
+            visible: opacity > 0
+
+            function flash() { opacity = 1; hide.restart() }
+            Behavior on opacity { NumberAnimation { duration: 160 } }
+            Timer { id: hide; interval: 1200; onTriggered: osd.opacity = 0 }
+
+            Row {
+                anchors.centerIn: parent
+                spacing: 14
+                Label {
+                    width: 70
+                    anchors.verticalCenter: parent.verticalCenter
+                    font.pixelSize: 14
+                    color: "#e8e8e8"
+                    text: audio.muted ? qsTr("Muted") : qsTr("Volume")
+                }
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 110; height: 6; radius: 3
+                    color: "#3a3a3e"
+                    Rectangle {
+                        width: parent.width * (audio.muted ? 0 : audio.volume)
+                        height: parent.height; radius: 3
+                        color: theme.accent
+                    }
+                }
+                Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    font.pixelSize: 14
+                    font.features: { "tnum": 1 }
+                    color: "#e8e8e8"
+                    text: Math.round(audio.volume * 100).toLocaleString(Qt.locale(), 'f', 0) + " %"
+                    opacity: audio.muted ? 0.4 : 1
+                }
+            }
+        }
+
+        // Live numbers, to check it really is real time (I).
+        Rectangle {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.margins: 16
+            visible: win.infoVisible
+            width: info.implicitWidth + 24
+            height: info.implicitHeight + 18
+            radius: Math.min(8, theme.radius)
+            color: "#d9141416"
+            Column {
+                id: info
+                anchors.centerIn: parent
+                spacing: 4
+                Label { font.pixelSize: 13; color: "#e8e8e8"; text: capture.state === "live" ? capture.mode : qsTr("No picture") }
+                Label {
+                    font.pixelSize: 13; font.features: { "tnum": 1 }; color: "#a8a8a8"
+                    visible: capture.state === "live"
+                    text: qsTr("%1 fps").arg(capture.fps.toLocaleString(Qt.locale(), 'f', 1))
+                }
+                Label {
+                    font.pixelSize: 13; font.features: { "tnum": 1 }; color: "#a8a8a8"
+                    visible: capture.state === "live"
+                    text: qsTr("Delay to screen: %1 ms").arg(win.shownDelay.toLocaleString(Qt.locale(), 'f', 1))
+                }
+                Label {
+                    font.pixelSize: 13; color: "#a8a8a8"
+                    text: audio.active ? qsTr("Sound: on") : qsTr("Sound: waiting for the card")
+                }
+            }
+        }
+
+        // Every shortcut (?).
+        Rectangle {
+            anchors.fill: parent
+            visible: win.helpVisible
+            color: "#cc000000"
+            MouseArea { anchors.fill: parent; onClicked: win.helpVisible = false }
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: keys.implicitWidth + 56
+                height: keys.implicitHeight + 48
+                radius: theme.radius
+                color: "#141416"
+                border.color: "#2a2a2e"
+
+                Grid {
+                    id: keys
+                    anchors.centerIn: parent
+                    columns: 2
+                    columnSpacing: 28
+                    rowSpacing: 12
+                    property var rows: [
+                        ["Super + F", qsTr("Full screen on or off")],
+                        ["Super + W", qsTr("Close")],
+                        ["Q", qsTr("Close")],
+                        ["↑ ↓", qsTr("Volume")],
+                        ["M", qsTr("Mute")],
+                        ["I", qsTr("Show frame rate and delay")],
+                        ["?", qsTr("Show this list")]
+                    ]
+                    Repeater {
+                        model: keys.rows.length * 2
+                        Label {
+                            font.pixelSize: 15
+                            font.weight: index % 2 === 0 ? Font.DemiBold : Font.Normal
+                            color: index % 2 === 0 ? theme.accent : "#e8e8e8"
+                            text: keys.rows[Math.floor(index / 2)][index % 2]
+                        }
+                    }
+                }
+            }
+        }
+
+        // The pointer hides while it rests, like in any video player.
+        MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            acceptedButtons: Qt.NoButton
+            cursorShape: idle.running ? Qt.ArrowCursor : Qt.BlankCursor
+            onPositionChanged: idle.restart()
+            Timer { id: idle; interval: 1500 }
+        }
+    }
+}

@@ -1,0 +1,75 @@
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include "audio.h"
+#include "capture.h"
+#include "theme.h"
+#include "translator.h"
+
+class CapturadoraTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void findsTheCardByItsDriverName()
+    {
+        QVERIFY(Capture::isCaptureCard("Elgato Game Capture HD60 S", "hd60s"));
+        QVERIFY(Capture::isCaptureCard("Something else", "hd60s"));
+        QVERIFY(!Capture::isCaptureCard("Integrated_Webcam_HD", "uvcvideo"));
+        QVERIFY(!Capture::isCaptureCard("iPhone", "v4l2 loopback"));
+    }
+
+    void picksOnlyTheCardsSoundAsSource()
+    {
+        const QString card = "alsa_input.usb-Elgato_Systems_Game_Capture_HD60_S_0000000000-00.stereo-fallback";
+        QVERIFY(Audio::isCardSource(card, "Audio/Source"));
+        QVERIFY(!Audio::isCardSource(card, "Stream/Input/Audio"));
+        QVERIFY(!Audio::isCardSource("alsa_input.pci-0000_00_1f.3.analog-stereo", "Audio/Source"));
+    }
+
+    void loopbackNeverFallsBackToTheMicrophone()
+    {
+        const QString args = Audio::loopbackArguments("card.source");
+        QVERIFY(args.contains("target.object = \"card.source\""));
+        QVERIFY(args.contains("node.dont-fallback = true"));
+        QVERIFY(args.contains("node.dont-reconnect = true"));
+        QVERIFY(args.contains("node.latency = \"256/48000\""));
+    }
+
+    void volumeStaysInRange()
+    {
+        QCOMPARE(Audio::clampVolume(-0.2), 0.0);
+        QCOMPARE(Audio::clampVolume(1.3), 1.0);
+        QCOMPARE(Audio::clampVolume(0.374), 0.37);
+    }
+
+    void themeFallsBack()
+    {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QString("#FFD60A"));
+    }
+
+    void speaksSpanishWithoutAnOmarchyLanguage()
+    {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language", ":/i18n");
+        QCOMPARE(translator.language(), QString("es"));
+    }
+
+    void followsTheOmarchyLanguage()
+    {
+        QTemporaryDir dir;
+        QFile file(dir.path() + "/language");
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("en\n");
+        file.close();
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("en"));
+        QVERIFY(translator.translate("Main", "No signal").isNull());
+    }
+};
+
+QTEST_MAIN(CapturadoraTests)
+#include "capturadora_tests.moc"

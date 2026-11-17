@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Capturadora
+Name[es]=Capturadora
+Comment=Show the Elgato HD60 S capture card in real time, with sound
+Comment[es]=Ve la capturadora Elgato HD60 S en tiempo real, con sonido
+Exec=capturadora
+Icon=capturadora
+Terminal=false
+Categories=AudioVideo;Video;
+StartupWMClass=capturadora
