@@ -1,6 +1,8 @@
 #include "audio.h"
 
 #include <QMetaObject>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QtMath>
 
 #include <pipewire/impl-module.h>
@@ -124,6 +126,15 @@ void Audio::nodeRemoved(uint32_t id) {
         m_module = nullptr;
         setActive(false);
     }
+}
+
+void Audio::showOsd() const {
+    static const QString osd = QStandardPaths::findExecutable("omarchy-osd");
+    if (osd.isEmpty())
+        return;
+    const int percent = qRound(m_volume * 100);
+    QProcess::startDetached(osd, {"-i", m_muted || percent == 0 ? "volume-muted" : "volume-high",
+                                  "-p", QString::number(percent)});
 }
 
 void Audio::setActive(bool active) {

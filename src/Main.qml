@@ -15,6 +15,7 @@ ApplicationWindow {
     visibility: Window.FullScreen
     title: "Capturadora"
     color: "black"
+    font.family: "monospace"   // Omarchy's font, whatever the user picked (omarchy font)
 
     Material.theme: Material.Dark
     Material.accent: theme.accent
@@ -24,14 +25,51 @@ ApplicationWindow {
     property bool infoVisible: false
     property real shownDelay: 0
 
+    // A panel drawn like Omarchy's own popups: the theme's background, a
+    // two-pixel accent border, Hyprland's rounding, 16 px of padding.
+    component Card: Rectangle {
+        default property alias content: inner.data
+        width: inner.childrenRect.width + 32
+        height: inner.childrenRect.height + 32
+        radius: theme.radius
+        color: Qt.alpha(theme.background, 0.97)
+        border.color: theme.accent
+        border.width: 2
+        Item { id: inner; x: 16; y: 16; width: childrenRect.width; height: childrenRect.height }
+    }
+
+    // One line of the numbers panel: a Nerd Font glyph and its text.
+    component InfoLine: Row {
+        property string glyph
+        property string text
+        property bool strong: false
+        spacing: 12
+        Label {
+            width: 18
+            horizontalAlignment: Text.AlignHCenter
+            text: parent.glyph
+            font.pixelSize: 16
+            color: theme.accent
+        }
+        Label {
+            anchors.verticalCenter: parent.verticalCenter
+            text: parent.text
+            font.pixelSize: parent.strong ? 14 : 13
+            font.bold: parent.strong
+            font.features: { "tnum": 1 }
+            color: parent.strong ? theme.foreground : Qt.alpha(theme.foreground, 0.8)
+        }
+    }
+
     // Keys only work while the window has focus, so none of them collide with
-    // Omarchy's: closing and full screen stay on Super+W and Super+F.
+    // Omarchy's: closing and full screen stay on Super+W and Super+F. The
+    // volume shows in Omarchy's own on-screen display.
     Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
     Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: win.helpVisible; onActivated: win.helpVisible = false }
     Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
-    Shortcut { sequence: "M"; context: Qt.ApplicationShortcut; onActivated: { audio.toggleMute(); osd.flash() } }
-    Shortcut { sequence: "Up"; context: Qt.ApplicationShortcut; autoRepeat: true; onActivated: { audio.nudge(0.05); osd.flash() } }
-    Shortcut { sequence: "Down"; context: Qt.ApplicationShortcut; autoRepeat: true; onActivated: { audio.nudge(-0.05); osd.flash() } }
+    Shortcut { sequence: "M"; context: Qt.ApplicationShortcut; onActivated: { audio.toggleMute(); audio.showOsd() } }
+    Shortcut { sequence: "Up"; context: Qt.ApplicationShortcut; autoRepeat: true; onActivated: { audio.nudge(0.05); audio.showOsd() } }
+    Shortcut { sequence: "Down"; context: Qt.ApplicationShortcut; autoRepeat: true; onActivated: { audio.nudge(-0.05); audio.showOsd() } }
     Shortcut { sequence: "I"; context: Qt.ApplicationShortcut; onActivated: win.infoVisible = !win.infoVisible }
 
     // Measured each time a frame reaches the screen, only while the numbers
@@ -74,8 +112,8 @@ ApplicationWindow {
             Label {
                 anchors.horizontalCenter: parent.horizontalCenter
                 font.pixelSize: 22
-                font.weight: Font.DemiBold
-                color: "#e8e8e8"
+                font.bold: true
+                color: theme.foreground
                 text: capture.state === "searching" ? qsTr("Capture card not connected")
                     : capture.state === "nosignal" ? qsTr("No signal")
                     : capture.state === "busy" ? qsTr("Capture card in use")
@@ -87,8 +125,8 @@ ApplicationWindow {
                 width: Math.min(implicitWidth, win.width - 64)
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
-                font.pixelSize: 14
-                color: "#8a8a8a"
+                font.pixelSize: 13
+                color: theme.dimForeground
                 text: capture.state === "searching" ? qsTr("Plug in the Elgato HD60 S. It will show up here on its own.")
                     : capture.state === "nosignal" ? qsTr("Turn on the console or check the HDMI cable.")
                     : capture.state === "busy" ? qsTr("Another program is using it. Close it and the picture will come back.")
@@ -96,87 +134,36 @@ ApplicationWindow {
             }
         }
 
-        // Volume, the way Omarchy's own OSD shows it: briefly, then gone.
-        Rectangle {
-            id: osd
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 48
-            width: 260; height: 52
-            radius: Math.min(26, theme.radius * 2)
-            color: "#e6141416"
-            border.color: "#2a2a2e"
-            opacity: 0
-            visible: opacity > 0
-
-            function flash() { opacity = 1; hide.restart() }
-            Behavior on opacity { NumberAnimation { duration: 160 } }
-            Timer { id: hide; interval: 1200; onTriggered: osd.opacity = 0 }
-
-            Row {
-                anchors.centerIn: parent
-                spacing: 14
-                Label {
-                    width: 70
-                    anchors.verticalCenter: parent.verticalCenter
-                    font.pixelSize: 14
-                    color: "#e8e8e8"
-                    text: audio.muted ? qsTr("Muted") : qsTr("Volume")
-                }
-                Rectangle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 110; height: 6; radius: 3
-                    color: "#3a3a3e"
-                    Rectangle {
-                        width: parent.width * (audio.muted ? 0 : audio.volume)
-                        height: parent.height; radius: 3
-                        color: theme.accent
-                    }
-                }
-                Label {
-                    anchors.verticalCenter: parent.verticalCenter
-                    font.pixelSize: 14
-                    font.features: { "tnum": 1 }
-                    color: "#e8e8e8"
-                    text: Math.round(audio.volume * 100).toLocaleString(Qt.locale(), 'f', 0) + " %"
-                    opacity: audio.muted ? 0.4 : 1
-                }
-            }
-        }
-
         // Live numbers, to check it really is real time (I).
-        Rectangle {
+        Card {
             anchors.top: parent.top
             anchors.left: parent.left
-            anchors.margins: 16
+            anchors.margins: 24
             visible: win.infoVisible
-            width: info.implicitWidth + 24
-            height: info.implicitHeight + 18
-            radius: Math.min(8, theme.radius)
-            color: "#d9141416"
+
             Column {
-                id: info
-                anchors.centerIn: parent
-                spacing: 4
-                Label { font.pixelSize: 13; color: "#e8e8e8"; text: capture.state === "live" ? capture.mode : qsTr("No picture") }
-                Label {
-                    font.pixelSize: 13; font.features: { "tnum": 1 }; color: "#a8a8a8"
+                spacing: 10
+                InfoLine { glyph: "󰍹"; strong: true; text: capture.state === "live" ? capture.mode : qsTr("No picture") }
+                InfoLine {
                     visible: capture.state === "live"
+                    glyph: "󰓅"
                     text: qsTr("%1 fps").arg(capture.fps.toLocaleString(Qt.locale(), 'f', 1))
                 }
-                Label {
-                    font.pixelSize: 13; font.features: { "tnum": 1 }; color: "#a8a8a8"
+                InfoLine {
                     visible: capture.state === "live"
-                    text: qsTr("Delay to screen: %1 ms").arg(win.shownDelay.toLocaleString(Qt.locale(), 'f', 1))
+                    glyph: "󰔛"
+                    text: qsTr("%1 ms to the screen").arg(win.shownDelay.toLocaleString(Qt.locale(), 'f', 1))
                 }
-                Label {
-                    font.pixelSize: 13; color: "#a8a8a8"
+                InfoLine {
                     visible: video.path !== ""
-                    text: video.path === "direct" ? qsTr("Drawing: GPU reads the card directly") : qsTr("Drawing: uploading each frame")
+                    glyph: "󰢮"
+                    text: video.path === "direct" ? qsTr("GPU reads the card directly") : qsTr("Uploading each frame")
                 }
-                Label {
-                    font.pixelSize: 13; color: "#a8a8a8"
-                    text: audio.active ? qsTr("Sound: on") : qsTr("Sound: waiting for the card")
+                InfoLine {
+                    glyph: audio.active ? "" : ""
+                    text: !audio.active ? qsTr("Waiting for the card's sound")
+                        : audio.muted ? qsTr("Sound muted")
+                        : qsTr("Sound at %1%").arg(Math.round(audio.volume * 100).toLocaleString(Qt.locale(), 'f', 0))
                 }
             }
         }
@@ -185,22 +172,15 @@ ApplicationWindow {
         Rectangle {
             anchors.fill: parent
             visible: win.helpVisible
-            color: "#cc000000"
+            color: "#99000000"
             MouseArea { anchors.fill: parent; onClicked: win.helpVisible = false }
 
-            Rectangle {
+            Card {
                 anchors.centerIn: parent
-                width: keys.implicitWidth + 56
-                height: keys.implicitHeight + 48
-                radius: theme.radius
-                color: "#141416"
-                border.color: "#2a2a2e"
-
                 Grid {
                     id: keys
-                    anchors.centerIn: parent
                     columns: 2
-                    columnSpacing: 28
+                    columnSpacing: 32
                     rowSpacing: 12
                     property var rows: [
                         ["Super + F", qsTr("Full screen on or off")],
@@ -214,9 +194,9 @@ ApplicationWindow {
                     Repeater {
                         model: keys.rows.length * 2
                         Label {
-                            font.pixelSize: 15
-                            font.weight: index % 2 === 0 ? Font.DemiBold : Font.Normal
-                            color: index % 2 === 0 ? theme.accent : "#e8e8e8"
+                            font.pixelSize: 14
+                            font.bold: index % 2 === 0
+                            color: index % 2 === 0 ? theme.accent : theme.foreground
                             text: keys.rows[Math.floor(index / 2)][index % 2]
                         }
                     }

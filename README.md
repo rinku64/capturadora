@@ -11,7 +11,7 @@ Sustituye a lo que había antes: mpv para la imagen, `pw-loopback` para el sonid
 | `Super + Shift + C` | Abrir (o ir a ella si ya está abierta) |
 | `Super + F` | Pantalla completa sí o no (el atajo normal de Omarchy) |
 | `Super + W` o `Q` | Cerrar |
-| `↑` `↓` | Volumen (se recuerda para la próxima vez) |
+| `↑` `↓` | Volumen, con el mismo aviso de volumen de Omarchy (se recuerda para la próxima vez) |
 | `M` | Silenciar |
 | `I` | Ver fotogramas por segundo y retraso |
 | `?` | Ver los atajos |

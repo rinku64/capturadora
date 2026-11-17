@@ -39,6 +39,9 @@ public:
 
     Q_INVOKABLE void nudge(double step) { setVolume(m_volume + step); }
     Q_INVOKABLE void toggleMute() { setMuted(!m_muted); }
+    // Shows the volume with Omarchy's own on-screen display, the same one the
+    // volume keys use, so it looks and follows the theme exactly like the desktop.
+    Q_INVOKABLE void showOsd() const;
 
     static double clampVolume(double volume);
     static bool isCardSource(const QString &nodeName, const QString &mediaClass);

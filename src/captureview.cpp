@@ -111,9 +111,10 @@ public:
     }
 
     void render(const RenderState *state) override {
-        if (!m_frame)
+        QOpenGLContext *context = QOpenGLContext::currentContext();
+        if (!m_frame || !context)   // only OpenGL can draw this; anything else shows nothing rather than crash
             return;
-        auto *gl = QOpenGLContext::currentContext()->extraFunctions();
+        auto *gl = context->extraFunctions();
         if (!m_vao && !setUp(gl))
             return;
 

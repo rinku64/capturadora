@@ -59,16 +59,18 @@ void Theme::refreshRounding() {
     m_roundingTimeout.start();
 }
 
-QString Theme::readAccent(const QString &path) {
+QString Theme::readAccent(const QString &path) { return readColor(path, "accent", "#FFD60A"); }
+
+QString Theme::readColor(const QString &path, const QString &key, const QString &fallback) {
     QFile file(path);
     if (file.open(QIODevice::ReadOnly)) {
-        const QRegularExpression expression(R"re(^\s*accent\s*=\s*["'](#[0-9a-fA-F]{6})["'])re",
+        const QRegularExpression expression(QString(R"re(^\s*%1\s*=\s*["'](#[0-9a-fA-F]{6})["'])re").arg(key),
                                             QRegularExpression::MultilineOption);
         const auto match = expression.match(QString::fromUtf8(file.readAll()));
         if (match.hasMatch())
             return match.captured(1);
     }
-    return "#FFD60A";
+    return fallback;
 }
 
 // Black or white, whichever reads on the accent (WCAG relative luminance).
@@ -98,9 +100,17 @@ void Theme::reload() {
         if (QFileInfo::exists(path))
             m_watcher.addPath(path);
 
-    const auto accent = readAccent(m_directory + "/theme/colors.toml");
-    if (accent != m_accent) {
+    // The same fallbacks as Omarchy's shell (Commons/Color.qml).
+    const QString colors = m_directory + "/theme/colors.toml";
+    const auto accent = readAccent(colors);
+    const auto background = readColor(colors, "background", "#101315");
+    const auto foreground = readColor(colors, "foreground", "#cacccc");
+    const auto dim = readColor(colors, "dark_foreground", "#6c7086");
+    if (accent != m_accent || background != m_background || foreground != m_foreground || dim != m_dimForeground) {
         m_accent = accent;
+        m_background = background;
+        m_foreground = foreground;
+        m_dimForeground = dim;
         emit changed();
     }
 }
