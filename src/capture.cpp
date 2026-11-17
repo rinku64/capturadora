@@ -254,10 +254,11 @@ bool Capture::stream(int fd) {
         m_frames = 0;
         m_statsClock.start();
         bool sawFrame = false;
+        int quiet = 0;
 
         while (!m_stop) {
             pollfd watch{fd, POLLIN | POLLPRI, 0};
-            const int ready = poll(&watch, 1, 500);
+            const int ready = poll(&watch, 1, 100);
             if (ready < 0 && errno == EINTR)
                 continue;
             if (watch.revents & (POLLERR | POLLHUP | POLLNVAL)) {
@@ -265,10 +266,17 @@ bool Capture::stream(int fd) {
                 break;
             }
             if (ready == 0) {
-                // Half a second without a frame: the cable or the console went
-                // away. Start over, which shows "no signal" until it returns.
-                break;
+                // A tenth of a second without a picture: the console is gone.
+                // The card's sound stops with it and PipeWire would loop the
+                // last scrap it got (a scratched-record noise), so say so now
+                // for the sound to be silenced. After half a second, start
+                // over, which shows "no signal" until it returns.
+                setFlowing(false);
+                if (++quiet >= 5)
+                    break;
+                continue;
             }
+            quiet = 0;
             if (watch.revents & POLLPRI) {
                 v4l2_event event{};
                 bool changed = false;
@@ -302,6 +310,7 @@ bool Capture::stream(int fd) {
                     sawFrame = true;
                     setState("live");
                 }
+                setFlowing(true);
                 const qint64 stamp = qint64(newest.timestamp.tv_sec) * 1000000000 + qint64(newest.timestamp.tv_usec) * 1000;
                 auto frame = std::make_shared<Frame>();
                 frame->session = session;
@@ -320,6 +329,7 @@ bool Capture::stream(int fd) {
         sleepMs(1000, m_stop);
     }
 
+    setFlowing(false);
     session->streaming = false;
     xioctl(fd, VIDIOC_STREAMOFF, &type);
     // Let go of the last frame on screen so the buffers can be freed, and give
@@ -332,6 +342,13 @@ bool Capture::stream(int fd) {
         usleep(20000);
     m_lastStampNs = 0;
     return again;
+}
+
+void Capture::setFlowing(bool flowing) {
+    if (m_flowing == flowing)
+        return;
+    m_flowing = flowing;
+    emit flowingChanged(flowing);
 }
 
 void Capture::deliver(std::shared_ptr<const Frame> frame) {

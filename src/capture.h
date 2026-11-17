@@ -52,6 +52,9 @@ signals:
     void stateChanged();
     void statsChanged();
     void frameReady();   // emitted on the capture thread; connect queued
+    // Pictures (and with them the card's sound) are arriving, or just stopped.
+    // Emitted on the capture thread when it changes; connect queued.
+    void flowingChanged(bool flowing);
 
 private:
     void run();
@@ -59,6 +62,7 @@ private:
     bool stream(int fd);
     void deliver(std::shared_ptr<const Frame> frame);
     void setLatest(std::shared_ptr<const Frame> frame);
+    void setFlowing(bool flowing);
 
     std::thread m_thread;
     std::atomic<bool> m_stop{false};
@@ -67,6 +71,7 @@ private:
     QString m_state = "searching", m_detail, m_mode;
     std::shared_ptr<const Frame> m_latest;
     std::atomic<qint64> m_lastStampNs{0};
+    bool m_flowing = false;   // capture thread only
     std::atomic<double> m_fps{0};   // written by the capture thread, read by QML
 
     int m_frames = 0;

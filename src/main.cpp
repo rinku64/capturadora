@@ -44,7 +44,7 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("capturadora");
     app.setApplicationDisplayName("Capturadora");
-    app.setApplicationVersion("0.3.2");
+    app.setApplicationVersion("0.3.3");
 
     // Matches the window to capturadora.desktop, so Hyprland (Wayland app_id),
     // the launcher, and the dock pick up the installed icon.
@@ -59,6 +59,8 @@ int main(int argc, char *argv[]) {
     Theme theme;
     Capture capture;
     Audio audio;
+
+    QObject::connect(&capture, &Capture::flowingChanged, &audio, &Audio::setSignal, Qt::QueuedConnection);
 
     qmlRegisterType<CaptureView>("Capturadora", 1, 0, "CaptureView");
 
