@@ -40,11 +40,6 @@ public:
     Q_INVOKABLE void nudge(double step) { setVolume(m_volume + step); }
     Q_INVOKABLE void toggleMute() { setMuted(!m_muted); }
 
-    // Silences the card's sound while no picture arrives (without touching the
-    // user's own mute): the driver sends sound with the picture, and when both
-    // stop PipeWire loops its last scrap.
-    void setSignal(bool present);
-
     static double clampVolume(double volume);
     static bool isCardSource(const QString &nodeName, const QString &mediaClass);
     static QString loopbackArguments(const QString &source);
@@ -65,7 +60,6 @@ private:
     QSettings m_settings;
     double m_volume = 0.37;
     bool m_muted = false;
-    bool m_noSignal = true;
     std::atomic<bool> m_active{false};
 
     pw_thread_loop *m_loop = nullptr;

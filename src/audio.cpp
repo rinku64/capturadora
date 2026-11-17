@@ -158,17 +158,6 @@ void Audio::setMuted(bool muted) {
     emit volumeChanged();
 }
 
-void Audio::setSignal(bool present) {
-    pw_thread_loop_lock(m_loop);
-    if (m_noSignal == !present) {
-        pw_thread_loop_unlock(m_loop);
-        return;
-    }
-    m_noSignal = !present;
-    applyVolume();
-    pw_thread_loop_unlock(m_loop);
-}
-
 // Runs with the PipeWire loop locked.
 void Audio::applyVolume() {
     if (!m_output)
@@ -182,6 +171,6 @@ void Audio::applyVolume() {
     auto *pod = static_cast<spa_pod *>(spa_pod_builder_add_object(
         &builder, SPA_TYPE_OBJECT_Props, SPA_PARAM_Props,
         SPA_PROP_channelVolumes, SPA_POD_Array(sizeof(float), SPA_TYPE_Float, 2, volumes),
-        SPA_PROP_mute, SPA_POD_Bool(m_muted || m_noSignal)));
+        SPA_PROP_mute, SPA_POD_Bool(m_muted)));
     pw_node_set_param(reinterpret_cast<pw_node *>(m_output), SPA_PARAM_Props, 0, pod);
 }
