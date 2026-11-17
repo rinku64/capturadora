@@ -20,7 +20,6 @@ class Capture : public QObject {
     Q_PROPERTY(QString detail READ detail NOTIFY stateChanged)
     Q_PROPERTY(QString mode READ mode NOTIFY statsChanged)
     Q_PROPERTY(double fps READ fps NOTIFY statsChanged)
-    Q_PROPERTY(double latency READ latency NOTIFY statsChanged)
 
 public:
     // "searching": no capture card; "nosignal": card but nothing on HDMI;
@@ -32,7 +31,6 @@ public:
     QString detail() const;
     QString mode() const;
     double fps() const { return m_fps; }
-    double latency() const { return m_latency; }
 
     // The newest picture, for the screen to draw. Safe from any thread.
     std::shared_ptr<const Frame> latest() const;
@@ -40,6 +38,9 @@ public:
     // Milliseconds from the card stamping the newest frame until now; QML asks
     // right after a frame reaches the screen.
     Q_INVOKABLE double frameAge() const;
+
+    // The HD60 S's /dev/video node, found by name in sysfs; empty if unplugged.
+    static QString findDevice(const QString &sysfsRoot = "/sys/class/video4linux");
 
     // Picks the HD60 S among V4L2 devices by the name its driver reports.
     static bool isCaptureCard(const QString &card, const QString &driver);
@@ -66,9 +67,8 @@ private:
     QString m_state = "searching", m_detail, m_mode;
     std::shared_ptr<const Frame> m_latest;
     std::atomic<qint64> m_lastStampNs{0};
-    double m_fps = 0, m_latency = 0;
+    std::atomic<double> m_fps{0};   // written by the capture thread, read by QML
 
     int m_frames = 0;
-    double m_latencySum = 0;
     QElapsedTimer m_statsClock;
 };

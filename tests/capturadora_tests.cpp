@@ -17,8 +17,30 @@ private slots:
     {
         QVERIFY(Capture::isCaptureCard("Elgato Game Capture HD60 S", "hd60s"));
         QVERIFY(Capture::isCaptureCard("Something else", "hd60s"));
+        QVERIFY(Capture::isCaptureCard("HD60 S", ""));   // the short name sysfs reports
         QVERIFY(!Capture::isCaptureCard("Integrated_Webcam_HD", "uvcvideo"));
         QVERIFY(!Capture::isCaptureCard("iPhone", "v4l2 loopback"));
+    }
+
+    void findsTheCardInSysfs()
+    {
+        QTemporaryDir dir;
+        auto node = [&](const QString &name, const QString &card, const QString &index, const QString &driver) {
+            QDir(dir.path()).mkpath(name + "/device");
+            QDir(dir.path()).mkpath("drivers/" + driver);
+            for (const auto &[file, text] : {std::pair{QString("name"), card}, std::pair{QString("index"), index}}) {
+                QFile f(dir.path() + "/" + name + "/" + file);
+                QVERIFY(f.open(QIODevice::WriteOnly));
+                f.write(text.toUtf8() + "\n");
+            }
+            QVERIFY(QFile::link(dir.path() + "/drivers/" + driver, dir.path() + "/" + name + "/device/driver"));
+        };
+        node("video0", "Integrated_Webcam_HD", "0", "uvcvideo");
+        QCOMPARE(Capture::findDevice(dir.path()), QString());
+        node("video3", "HD60 S", "1", "hd60s");            // a second node of the card: not the picture
+        QCOMPARE(Capture::findDevice(dir.path()), QString());
+        node("video2", "HD60 S", "0", "hd60s");
+        QCOMPARE(Capture::findDevice(dir.path()), QString("/dev/video2"));
     }
 
     void fitsThePictureWithoutStretching()

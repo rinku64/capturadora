@@ -27,7 +27,6 @@ ApplicationWindow {
     // Keys only work while the window has focus, so none of them collide with
     // Omarchy's: closing and full screen stay on Super+W and Super+F.
     Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
-    Shortcut { sequence: "Shift+?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
     Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: win.helpVisible; onActivated: win.helpVisible = false }
     Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
     Shortcut { sequence: "M"; context: Qt.ApplicationShortcut; onActivated: { audio.toggleMute(); osd.flash() } }
@@ -35,9 +34,13 @@ ApplicationWindow {
     Shortcut { sequence: "Down"; context: Qt.ApplicationShortcut; autoRepeat: true; onActivated: { audio.nudge(-0.05); osd.flash() } }
     Shortcut { sequence: "I"; context: Qt.ApplicationShortcut; onActivated: win.infoVisible = !win.infoVisible }
 
-    // Measured each time a frame reaches the screen: how long ago the card
-    // captured what is now showing.
-    onFrameSwapped: if (win.infoVisible && capture.state === "live") win.shownDelay = capture.frameAge()
+    // Measured each time a frame reaches the screen, only while the numbers
+    // are showing: how long ago the card captured what is now on screen.
+    Connections {
+        target: win
+        enabled: win.infoVisible && capture.state === "live"
+        function onFrameSwapped() { win.shownDelay = capture.frameAge() }
+    }
 
     Item {
         anchors.fill: parent

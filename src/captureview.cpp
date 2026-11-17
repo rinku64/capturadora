@@ -63,8 +63,10 @@ void main() {
 
 class VideoNode : public QSGRenderNode {
 public:
-    explicit VideoNode(std::function<void(const QString &)> reportPath) : m_reportPath(std::move(reportPath)) {}
     ~VideoNode() override { releaseResources(); }
+
+    // Which way the last frame was drawn; read while the GUI thread is blocked.
+    const char *path() const { return m_reported; }
 
     // Called with the GUI thread blocked, between frames.
     void set(std::shared_ptr<const Frame> frame, const QRectF &rect) {
@@ -122,11 +124,8 @@ public:
             uploadFrame(gl);
             program = m_uploadProgram;
         }
-        const char *path = program == m_directProgram ? "direct" : "upload";
-        if (path != m_reported) {
-            m_reported = path;
-            m_reportPath(QString::fromLatin1(path));
-        }
+        m_reported = program == m_directProgram ? "direct" : "upload";
+        const Uniforms &u = program == m_directProgram ? m_directUniforms : m_uploadUniforms;
 
         const float x0 = m_rect.left(), y0 = m_rect.top(), x1 = m_rect.right(), y1 = m_rect.bottom();
         const float quad[] = {x0, y0, 0, 0, x1, y0, 1, 0, x0, y1, 0, 1, x1, y1, 1, 1};
@@ -135,11 +134,11 @@ public:
         gl->glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof quad, quad);
         gl->glUseProgram(program);
         const QMatrix4x4 mvp = *state->projectionMatrix() * *matrix();
-        gl->glUniformMatrix4fv(gl->glGetUniformLocation(program, "matrix"), 1, GL_FALSE, mvp.constData());
-        gl->glUniform1f(gl->glGetUniformLocation(program, "opacity"), float(inheritedOpacity()));
-        if (program == m_uploadProgram)
-            gl->glUniform1f(gl->glGetUniformLocation(program, "width"), float(m_frame->width));
-        gl->glUniform1i(gl->glGetUniformLocation(program, "picture"), 0);
+        gl->glUniformMatrix4fv(u.matrix, 1, GL_FALSE, mvp.constData());
+        gl->glUniform1f(u.opacity, float(inheritedOpacity()));
+        if (u.width >= 0)
+            gl->glUniform1f(u.width, float(m_frame->width));
+        gl->glUniform1i(u.picture, 0);
         gl->glDisable(GL_BLEND);
         gl->glDisable(GL_DEPTH_TEST);
         gl->glDisable(GL_CULL_FACE);
@@ -184,6 +183,14 @@ private:
         m_directFailed = !m_directProgram;
         if (!m_uploadProgram)
             return false;
+        auto locate = [gl](GLuint program) {
+            if (!program)
+                return Uniforms{};
+            return Uniforms{gl->glGetUniformLocation(program, "matrix"), gl->glGetUniformLocation(program, "opacity"),
+                            gl->glGetUniformLocation(program, "width"), gl->glGetUniformLocation(program, "picture")};
+        };
+        m_directUniforms = locate(m_directProgram);
+        m_uploadUniforms = locate(m_uploadProgram);
         gl->glGenVertexArrays(1, &m_vao);
         gl->glBindVertexArray(m_vao);
         gl->glGenBuffers(1, &m_buffer);
@@ -257,11 +264,11 @@ private:
             m_uploadSize = QSize(texels, m_frame->height);
         }
         gl->glBindTexture(GL_TEXTURE_2D, m_uploadTexture);
-        if (m_uploaded != m_frame.get()) {
+        if (m_uploadedStamp != m_frame->stampNs) {
             gl->glPixelStorei(GL_UNPACK_ROW_LENGTH, m_frame->stride / 4);
             gl->glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, texels, m_frame->height, GL_RGBA, GL_UNSIGNED_BYTE, m_frame->data());
             gl->glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-            m_uploaded = m_frame.get();
+            m_uploadedStamp = m_frame->stampNs;
         }
     }
 
@@ -278,8 +285,8 @@ private:
     }
 
     struct Image { EGLImageKHR image; GLuint texture; };
+    struct Uniforms { GLint matrix = -1, opacity = -1, width = -1, picture = -1; };
 
-    std::function<void(const QString &)> m_reportPath;
     std::shared_ptr<const Frame> m_frame;
     std::deque<std::shared_ptr<const Frame>> m_held;
     QRectF m_rect;
@@ -288,8 +295,9 @@ private:
     bool m_directFailed = false;
     GLuint m_directProgram = 0, m_uploadProgram = 0, m_vao = 0, m_buffer = 0, m_uploadTexture = 0;
     QSize m_uploadSize;
-    const Frame *m_uploaded = nullptr;
-    const char *m_reported = nullptr;
+    qint64 m_uploadedStamp = 0;
+    const char *m_reported = "";
+    Uniforms m_directUniforms, m_uploadUniforms;
 };
 
 } // namespace
@@ -327,14 +335,11 @@ QRectF CaptureView::fit(const QSizeF &picture, const QRectF &area) {
 }
 
 QSGNode *CaptureView::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
-    auto *node = static_cast<VideoNode *>(old);
-    if (!node) {
-        QPointer<CaptureView> self(this);
-        node = new VideoNode([self](const QString &path) {
-            if (self)
-                QMetaObject::invokeMethod(self.data(), [self, path] { if (self) self->setPath(path); }, Qt::QueuedConnection);
-        });
-    }
+    auto *node = old ? static_cast<VideoNode *>(old) : new VideoNode;
+    // Runs on the render thread with the GUI thread blocked: reading m_path is
+    // safe, changing it (and notifying QML) has to happen on the GUI thread.
+    if (const QString path = QString::fromLatin1(node->path()); path != m_path)
+        QMetaObject::invokeMethod(this, [this, path] { setPath(path); }, Qt::QueuedConnection);
     auto frame = m_capture ? m_capture->latest() : nullptr;
     node->set(frame, frame ? fit(QSizeF(frame->width, frame->height), boundingRect()) : QRectF());
     node->markDirty(QSGNode::DirtyMaterial);

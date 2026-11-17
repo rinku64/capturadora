@@ -7,7 +7,8 @@ TEMPLATE = app
 
 HEADERS += \
     src/capture.h \
-    src/captureview.h src/frame.h \
+    src/captureview.h \
+    src/frame.h \
     src/audio.h \
     src/theme.h \
     src/translator.h

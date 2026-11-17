@@ -1,6 +1,8 @@
 #include "capture.h"
 
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QMutexLocker>
 
 #include <cerrno>
@@ -97,6 +99,22 @@ double Capture::frameAge() const {
     return stamp ? (monotonicNs() - stamp) / 1e6 : 0;
 }
 
+QString Capture::findDevice(const QString &sysfsRoot) {
+    // Read the names from sysfs instead of opening every camera: opening one
+    // wakes it (and the laptop's webcam) from USB sleep twice a second.
+    const QDir sysfs(sysfsRoot);
+    for (const QString &node : sysfs.entryList({"video*"}, QDir::Dirs | QDir::NoDotAndDotDot | QDir::System)) {
+        auto read = [&](const QString &file) {
+            QFile f(sysfs.filePath(node + "/" + file));
+            return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).trimmed() : QString();
+        };
+        const QString driver = QFileInfo(sysfs.filePath(node + "/device/driver")).symLinkTarget().section('/', -1);
+        if (read("index") == "0" && isCaptureCard(read("name"), driver))
+            return "/dev/" + node;
+    }
+    return {};
+}
+
 bool Capture::isCaptureCard(const QString &card, const QString &driver) {
     return driver == "hd60s" || card.contains("HD60 S", Qt::CaseInsensitive);
 }
@@ -130,20 +148,7 @@ void Capture::run() {
     while (!m_stop) {
         // Find the card by name each time, so the /dev/video number it gets
         // after a replug or on another machine doesn't matter.
-        QString path;
-        for (const QString &node : QDir("/dev").entryList({"video*"}, QDir::System)) {
-            const int probe = open(("/dev/" + node).toLocal8Bit().constData(), O_RDWR | O_NONBLOCK);
-            if (probe < 0)
-                continue;
-            v4l2_capability cap{};
-            if (xioctl(probe, VIDIOC_QUERYCAP, &cap) == 0 && (cap.device_caps & V4L2_CAP_VIDEO_CAPTURE)
-                && isCaptureCard(QString::fromUtf8(reinterpret_cast<char *>(cap.card)),
-                                 QString::fromUtf8(reinterpret_cast<char *>(cap.driver))))
-                path = "/dev/" + node;
-            close(probe);
-            if (!path.isEmpty())
-                break;
-        }
+        const QString path = findDevice();
         if (path.isEmpty()) {
             setState("searching");
             sleepMs(500, m_stop);
@@ -203,9 +208,10 @@ bool Capture::stream(int fd) {
     request.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     request.memory = V4L2_MEMORY_MMAP;
     if (xioctl(fd, VIDIOC_REQBUFS, &request) < 0 || request.count < 2) {
-        setState(errno == EBUSY ? "busy" : "error", QString::fromLocal8Bit(strerror(errno)));
+        const int error = errno;
+        setState(error == EBUSY ? "busy" : "error", QString::fromLocal8Bit(strerror(error)));
         sleepMs(1000, m_stop);
-        return errno != ENODEV;
+        return error != ENODEV;
     }
 
     auto session = std::make_shared<Session>();
@@ -234,6 +240,7 @@ bool Capture::stream(int fd) {
     }
     int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     ok = ok && xioctl(fd, VIDIOC_STREAMON, &type) == 0;
+    const int setupError = errno;
     session->streaming = ok;
 
     bool again = true;
@@ -245,7 +252,6 @@ bool Capture::stream(int fd) {
             m_mode = rate > 0 ? QString("%1×%2 · %3 Hz").arg(width).arg(height).arg(qRound(rate)) : QString("%1×%2").arg(width).arg(height);
         }
         m_frames = 0;
-        m_latencySum = 0;
         m_statsClock.start();
         bool sawFrame = false;
 
@@ -310,7 +316,7 @@ bool Capture::stream(int fd) {
             }
         }
     } else {
-        setState("error", QString::fromLocal8Bit(strerror(errno)));
+        setState("error", QString::fromLocal8Bit(strerror(setupError)));
         sleepMs(1000, m_stop);
     }
 
@@ -329,20 +335,14 @@ bool Capture::stream(int fd) {
 }
 
 void Capture::deliver(std::shared_ptr<const Frame> frame) {
-    const qint64 stampNs = frame->stampNs;
-    m_lastStampNs = stampNs;
+    m_lastStampNs = frame->stampNs;
     setLatest(std::move(frame));
     emit frameReady();
 
-    // The card stamps each frame when it arrives; how old it is when we hand
-    // it on is the capture delay.
     ++m_frames;
-    m_latencySum += (monotonicNs() - stampNs) / 1e6;
     if (m_statsClock.elapsed() >= 1000) {
         m_fps = m_frames * 1000.0 / m_statsClock.restart();
-        m_latency = m_latencySum / m_frames;
         m_frames = 0;
-        m_latencySum = 0;
         QMetaObject::invokeMethod(this, &Capture::statsChanged, Qt::QueuedConnection);
     }
 }

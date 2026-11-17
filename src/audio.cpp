@@ -54,9 +54,7 @@ Audio::Audio(QObject *parent) : QObject(parent), m_settings("omarchy", "capturad
     m_core = pw_context_connect(m_context, nullptr, 0);
     if (m_core) {
         m_registry = pw_core_get_registry(m_core, PW_VERSION_REGISTRY, 0);
-        auto *listener = new spa_hook{};
-        m_registryListener = listener;
-        pw_registry_add_listener(m_registry, listener, &kRegistryEvents, this);
+        pw_registry_add_listener(m_registry, &m_registryListener, &kRegistryEvents, this);
     }
     pw_thread_loop_unlock(m_loop);
 }
@@ -69,12 +67,10 @@ Audio::~Audio() {
         pw_proxy_destroy(m_output);
     if (m_module)
         pw_impl_module_destroy(m_module);
-    if (m_registryListener) {
-        spa_hook_remove(static_cast<spa_hook *>(m_registryListener));
-        delete static_cast<spa_hook *>(m_registryListener);
-    }
-    if (m_registry)
+    if (m_registry) {
+        spa_hook_remove(&m_registryListener);
         pw_proxy_destroy(reinterpret_cast<pw_proxy *>(m_registry));
+    }
     if (m_core)
         pw_core_disconnect(m_core);
     pw_thread_loop_unlock(m_loop);
@@ -141,24 +137,24 @@ void Audio::setVolume(double volume) {
     volume = clampVolume(volume);
     if (qFuzzyCompare(volume + 1, m_volume + 1) && !m_muted)
         return;
+    pw_thread_loop_lock(m_loop);
     m_volume = volume;
     m_muted = false;
-    m_settings.setValue("volume", m_volume);
-    m_settings.setValue("muted", m_muted);
-    pw_thread_loop_lock(m_loop);
     applyVolume();
     pw_thread_loop_unlock(m_loop);
+    m_settings.setValue("volume", m_volume);
+    m_settings.setValue("muted", m_muted);
     emit volumeChanged();
 }
 
 void Audio::setMuted(bool muted) {
     if (m_muted == muted)
         return;
-    m_muted = muted;
-    m_settings.setValue("muted", m_muted);
     pw_thread_loop_lock(m_loop);
+    m_muted = muted;
     applyVolume();
     pw_thread_loop_unlock(m_loop);
+    m_settings.setValue("muted", m_muted);
     emit volumeChanged();
 }
 

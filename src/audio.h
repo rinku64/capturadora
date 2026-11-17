@@ -4,6 +4,10 @@
 #include <QSettings>
 #include <QString>
 
+#include <atomic>
+
+#include <spa/utils/hook.h>
+
 struct pw_thread_loop;
 struct pw_context;
 struct pw_core;
@@ -56,13 +60,13 @@ private:
     QSettings m_settings;
     double m_volume = 0.37;
     bool m_muted = false;
-    bool m_active = false;
+    std::atomic<bool> m_active{false};
 
     pw_thread_loop *m_loop = nullptr;
     pw_context *m_context = nullptr;
     pw_core *m_core = nullptr;
     pw_registry *m_registry = nullptr;
-    void *m_registryListener = nullptr;
+    spa_hook m_registryListener{};
     pw_impl_module *m_module = nullptr;
     pw_proxy *m_output = nullptr;
     uint32_t m_sourceId = 0, m_outputId = 0;
